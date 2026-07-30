@@ -67,6 +67,123 @@
       letter-spacing: 0.5px;
     }
 
+    .summary {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .summary-card {
+      flex: 1;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 6px;
+      text-align: center;
+    }
+
+    .summary-card .num {
+      font-family: Georgia, serif;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--accent-2);
+    }
+
+    .summary-card.critical .num {
+      color: var(--danger);
+    }
+
+    .summary-card .label {
+      font-size: 10px;
+      color: var(--ink-dim);
+      margin-top: 2px;
+      letter-spacing: 0.3px;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .tool-btn {
+      flex: 1;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      color: var(--ink-dim);
+      border-radius: 10px;
+      padding: 9px 6px;
+      font-size: 12px;
+      cursor: pointer;
+      text-align: center;
+    }
+
+    .tool-btn.active {
+      background: var(--panel-2);
+      color: var(--ink);
+      border-color: var(--accent-2);
+    }
+
+    .history-panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 18px;
+      display: none;
+      max-height: 340px;
+      overflow-y: auto;
+    }
+
+    .history-panel.open {
+      display: block;
+    }
+
+    .history-day {
+      font-size: 11px;
+      color: var(--ink-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin: 14px 0 6px;
+    }
+
+    .history-day:first-child {
+      margin-top: 0;
+    }
+
+    .history-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    .history-row:last-child {
+      border-bottom: none;
+    }
+
+    .history-delta {
+      font-weight: 700;
+      font-family: Georgia, serif;
+    }
+
+    .history-delta.pos {
+      color: var(--accent-2);
+    }
+
+    .history-delta.neg {
+      color: var(--danger);
+    }
+
+    .history-empty {
+      color: var(--ink-dim);
+      font-size: 13px;
+      text-align: center;
+      padding: 10px;
+    }
+
     .search {
       width: 100%;
       padding: 12px 14px;
@@ -452,6 +569,17 @@
       <div class="count" id="item-count"></div>
     </header>
 
+    <div class="summary" id="summary"></div>
+
+    <div class="toolbar">
+      <button type="button" class="tool-btn" id="history-toggle">📜 Geçmiş</button>
+      <button type="button" class="tool-btn" id="export-btn">⬇ Dışa Aktar</button>
+      <button type="button" class="tool-btn" id="import-btn">⬆ İçe Aktar</button>
+      <input type="file" id="import-input" accept="application/json" style="display:none;">
+    </div>
+
+    <div class="history-panel" id="history-panel"></div>
+
     <input type="text" class="search" id="search" placeholder="Ürün ara...">
 
     <div class="add-box">
@@ -496,7 +624,9 @@
   <script>
     const STORAGE_KEY = 'depo-items';
     let items = [];
+    let history = []; // [{id, ts, name, delta, type}]
     let loaded = false;
+    let historyOpen = false;
     let activeCategory = null;
     let pendingPhoto = null; // yeni ürün için seçilmiş, henüz eklenmemiş resim (base64)
 
@@ -507,8 +637,8 @@
           const img = new Image();
           img.onload = () => {
             let w = img.width, h = img.height;
-            if (w > h) {if (w > maxSize) {h = Math.round(h * maxSize / w); w = maxSize;} }
-            else {if (h > maxSize) {w = Math.round(w * maxSize / h); h = maxSize;} }
+            if (w > h) { if (w > maxSize) { h = Math.round(h * maxSize / w); w = maxSize; } }
+            else { if (h > maxSize) { w = Math.round(w * maxSize / h); h = maxSize; } }
             const canvas = document.createElement('canvas');
             canvas.width = w; canvas.height = h;
             canvas.getContext('2d').drawImage(img, 0, 0, w, h);
@@ -534,20 +664,31 @@
       return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.get === 'function';
     }
 
+    function applyLoadedData(parsed) {
+      if (!parsed) return;
+      if (Array.isArray(parsed)) {
+        // eski format: sadece items dizisi
+        items = parsed;
+      } else {
+        items = parsed.items || [];
+        history = parsed.history || [];
+      }
+    }
+
     async function loadItems() {
       // Önce bu sayfanın kendi tarayıcı hafızasına (localStorage) bakılır - dosya
       // bağımsız/yerel olarak açıldığında bile çalışır.
       try {
         const local = localStorage.getItem(STORAGE_KEY);
-        if (local) {items = JSON.parse(local);}
-      } catch (e) { /* localStorage yoksa sessizce geç */}
+        if (local) { applyLoadedData(JSON.parse(local)); }
+      } catch (e) { /* localStorage yoksa sessizce geç */ }
 
       // Eğer Claude içindeysek, Claude'un kalıcı hafızasını da dener, varsa onu esas alır.
       if (hasClaudeStorage()) {
         try {
           const res = await window.storage.get(STORAGE_KEY, false);
-          if (res && res.value) items = JSON.parse(res.value);
-        } catch (e) { /* kayıt yoksa normal, boş listeyle devam */}
+          if (res && res.value) applyLoadedData(JSON.parse(res.value));
+        } catch (e) { /* kayıt yoksa normal, boş listeyle devam */ }
       }
 
       loaded = true;
@@ -556,29 +697,73 @@
 
     async function saveItems() {
       let ok = false;
+      const payload = JSON.stringify({ items, history });
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+        localStorage.setItem(STORAGE_KEY, payload);
         ok = true;
-      } catch (e) { /* localStorage kapalıysa geç */}
+      } catch (e) { /* localStorage kapalıysa geç */ }
 
       if (hasClaudeStorage()) {
         try {
-          await window.storage.set(STORAGE_KEY, JSON.stringify(items), false);
+          await window.storage.set(STORAGE_KEY, payload, false);
           ok = true;
-        } catch (e) { /* geç */}
+        } catch (e) { /* geç */ }
       }
 
       if (!ok) toast('Kayıt hatası, tekrar dene');
+    }
+
+    function addHistory(name, delta, type) {
+      history.unshift({ id: uid(), ts: Date.now(), name, delta, type });
+      if (history.length > 500) history = history.slice(0, 500);
     }
 
     function uid() {
       return 'i_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     }
 
+    function renderSummary() {
+      const wrap = document.getElementById('summary');
+      const total = items.length;
+      const critical = items.filter(it => it.min != null && it.qty <= it.min).length;
+      const catCount = new Set(items.map(it => it.category).filter(Boolean)).size;
+      wrap.innerHTML = `
+    <div class="summary-card"><div class="num">${total}</div><div class="label">TOPLAM ÜRÜN</div></div>
+    <div class="summary-card critical"><div class="num">${critical}</div><div class="label">KRİTİK STOK</div></div>
+    <div class="summary-card"><div class="num">${catCount}</div><div class="label">KATEGORİ</div></div>
+  `;
+    }
+
+    function renderHistory() {
+      const panel = document.getElementById('history-panel');
+      if (!historyOpen) return;
+      if (history.length === 0) {
+        panel.innerHTML = '<div class="history-empty">Henüz işlem yok.</div>';
+        return;
+      }
+      const groups = {};
+      const order = [];
+      history.forEach(h => {
+        const d = new Date(h.ts);
+        const key = d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+        if (!groups[key]) { groups[key] = []; order.push(key); }
+        groups[key].push(h);
+      });
+      panel.innerHTML = order.map(day => {
+        const rows = groups[day].map(h => {
+          const sign = h.delta > 0 ? '+' : '';
+          const cls = h.delta > 0 ? 'pos' : (h.delta < 0 ? 'neg' : '');
+          const label = h.type === 'delete' ? `${escapeHtml(h.name)} silindi` : escapeHtml(h.name);
+          return `<div class="history-row"><span>${label}</span>${h.delta !== 0 ? `<span class="history-delta ${cls}">${sign}${h.delta}</span>` : ''}</div>`;
+        }).join('');
+        return `<div class="history-day">${day}</div>${rows}`;
+      }).join('');
+    }
+
     function renderCategoryFilters() {
       const wrap = document.getElementById('cat-filters');
       const cats = [...new Set(items.map(it => it.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'tr'));
-      if (cats.length === 0) {wrap.style.display = 'none'; wrap.innerHTML = ''; return;}
+      if (cats.length === 0) { wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
       wrap.style.display = 'flex';
       const chips = ['<button class="cat-chip ' + (activeCategory === null ? 'active' : '') + '" data-cat="">Tümü</button>']
         .concat(cats.map(c => `<button class="cat-chip ${activeCategory === c ? 'active' : ''}" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`));
@@ -590,6 +775,8 @@
       const searchVal = document.getElementById('search').value.trim().toLocaleLowerCase('tr');
 
       renderCategoryFilters();
+      renderSummary();
+      renderHistory();
 
       const filtered = items
         .filter(it => it.name.toLocaleLowerCase('tr').includes(searchVal))
@@ -639,7 +826,7 @@
     }
 
     function escapeHtml(s) {
-      return s.replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+      return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
     document.getElementById('add-btn').addEventListener('click', async () => {
@@ -652,8 +839,8 @@
       const min = minEl.value.trim() === '' ? null : parseInt(minEl.value, 10);
       const category = catEl.value.trim() || null;
 
-      if (!name) {toast('Ürün adı gir'); nameEl.focus(); return;}
-      if (isNaN(qty) || qty < 0) {toast('Geçerli bir adet gir'); qtyEl.focus(); return;}
+      if (!name) { toast('Ürün adı gir'); nameEl.focus(); return; }
+      if (isNaN(qty) || qty < 0) { toast('Geçerli bir adet gir'); qtyEl.focus(); return; }
 
       items.push({
         id: uid(), name, qty,
@@ -663,6 +850,7 @@
       });
       nameEl.value = ''; qtyEl.value = ''; minEl.value = ''; catEl.value = '';
       clearPendingPhoto();
+      addHistory(name, qty, 'add');
       render();
       await saveItems();
       toast(name + ' eklendi');
@@ -708,6 +896,58 @@
 
     document.getElementById('photo-clear').addEventListener('click', clearPendingPhoto);
 
+    document.getElementById('history-toggle').addEventListener('click', () => {
+      historyOpen = !historyOpen;
+      document.getElementById('history-toggle').classList.toggle('active', historyOpen);
+      document.getElementById('history-panel').classList.toggle('open', historyOpen);
+      renderHistory();
+    });
+
+    document.getElementById('export-btn').addEventListener('click', () => {
+      const payload = { items, history, exportedAt: new Date().toISOString() };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `depo-yedek-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast('Yedek indirildi');
+    });
+
+    document.getElementById('import-btn').addEventListener('click', () => {
+      document.getElementById('import-input').click();
+    });
+
+    document.getElementById('import-input').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        try {
+          const parsed = JSON.parse(ev.target.result);
+          const newItems = Array.isArray(parsed) ? parsed : parsed.items;
+          const newHistory = Array.isArray(parsed) ? [] : (parsed.history || []);
+          if (!Array.isArray(newItems)) throw new Error('Geçersiz dosya');
+          const count = newItems.length;
+          if (!confirm(`Bu yedekte ${count} ürün var. Mevcut liste bunun üzerine yazılacak, emin misin?`)) return;
+          items = newItems;
+          history = newHistory;
+          render();
+          await saveItems();
+          toast('Yedek geri yüklendi');
+        } catch (err) {
+          toast('Dosya okunamadı, geçerli bir yedek seç');
+        } finally {
+          e.target.value = '';
+        }
+      };
+      reader.readAsText(file);
+    });
+
     document.getElementById('list').addEventListener('click', async (e) => {
       const btn = e.target.closest('button');
       if (!btn) return;
@@ -719,6 +959,7 @@
       if (action === 'delete') {
         if (!confirm(item.name + ' silinsin mi?')) return;
         items = items.filter(i => i.id !== id);
+        addHistory(item.name, 0, 'delete');
         render();
         await saveItems();
         toast('Silindi');
@@ -727,11 +968,12 @@
       if (action === 'take') {
         const input = document.querySelector(`input[data-role="take-input"][data-id="${id}"]`);
         const amount = parseInt(input.value, 10);
-        if (isNaN(amount) || amount <= 0) {toast('Kaç adet aldığını gir'); input.focus(); return;}
+        if (isNaN(amount) || amount <= 0) { toast('Kaç adet aldığını gir'); input.focus(); return; }
         if (amount > item.qty) {
           if (!confirm(`Depoda sadece ${item.qty} tane var. Yine de ${amount} düşülsün mü?`)) return;
         }
         item.qty = Math.max(0, item.qty - amount);
+        addHistory(item.name, -amount, 'take');
         render();
         await saveItems();
         toast(`${item.name}: ${amount} düşüldü, kalan ${item.qty}`);
