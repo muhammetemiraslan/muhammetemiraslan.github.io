@@ -184,6 +184,101 @@
       padding: 10px;
     }
 
+    .pending-panel {
+      background: var(--panel);
+      border: 1.5px solid var(--accent);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 18px;
+    }
+
+    .pending-panel h2 {
+      margin: 0 0 10px;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .pending-panel h2 .clearall {
+      font-size: 11px;
+      color: var(--ink-dim);
+      text-decoration: underline;
+      cursor: pointer;
+      font-weight: 400;
+    }
+
+    .pending-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .pending-row:last-child {
+      border-bottom: none;
+    }
+
+    .pending-name {
+      flex: 1;
+      min-width: 0;
+      font-size: 14px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+
+    .pending-name small {
+      display: block;
+      font-weight: 400;
+      color: var(--ink-dim);
+      font-size: 11px;
+    }
+
+    .pending-row input {
+      width: 56px;
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 8px;
+      font-size: 14px;
+      text-align: center;
+    }
+
+    .fetch-btn {
+      background: var(--accent);
+      border: none;
+      color: #2a1c00;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .pending-del {
+      background: none;
+      border: none;
+      color: var(--ink-dim);
+      font-size: 16px;
+      cursor: pointer;
+      padding: 4px;
+    }
+
+    .fetch-all-btn {
+      width: 100%;
+      margin-top: 10px;
+      padding: 10px;
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      background: transparent;
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
     .search {
       width: 100%;
       padding: 12px 14px;
@@ -571,6 +666,8 @@
 
     <div class="summary" id="summary"></div>
 
+    <div class="pending-panel" id="pending-panel" style="display:none;"></div>
+
     <div class="toolbar">
       <button type="button" class="tool-btn" id="history-toggle">📜 Geçmiş</button>
       <button type="button" class="tool-btn" id="export-btn">⬇ Dışa Aktar</button>
@@ -625,6 +722,7 @@
     const STORAGE_KEY = 'depo-items';
     let items = [];
     let history = []; // [{id, ts, name, delta, type}]
+    let pending = []; // [{itemId, amount}] - depodan alınması gereken, henüz alınmamış ihtiyaçlar
     let loaded = false;
     let historyOpen = false;
     let activeCategory = null;
@@ -672,6 +770,7 @@
       } else {
         items = parsed.items || [];
         history = parsed.history || [];
+        pending = parsed.pending || [];
       }
     }
 
@@ -697,7 +796,7 @@
 
     async function saveItems() {
       let ok = false;
-      const payload = JSON.stringify({ items, history });
+      const payload = JSON.stringify({ items, history, pending });
       try {
         localStorage.setItem(STORAGE_KEY, payload);
         ok = true;
@@ -716,6 +815,33 @@
     function addHistory(name, delta, type) {
       history.unshift({ id: uid(), ts: Date.now(), name, delta, type });
       if (history.length > 500) history = history.slice(0, 500);
+    }
+
+    function addToPending(itemId, amount) {
+      const existing = pending.find(p => p.itemId === itemId);
+      if (existing) { existing.amount += amount; }
+      else { pending.push({ itemId, amount }); }
+    }
+
+    function renderPending() {
+      const panel = document.getElementById('pending-panel');
+      if (pending.length === 0) { panel.style.display = 'none'; panel.innerHTML = ''; return; }
+      panel.style.display = 'block';
+      const rows = pending.map(p => {
+        const it = items.find(i => i.id === p.itemId);
+        if (!it) return '';
+        return `
+    <div class="pending-row" data-item-id="${p.itemId}">
+      <div class="pending-name">${escapeHtml(it.name)}<small>depoda ${it.qty} var</small></div>
+      <input type="number" min="1" value="${p.amount}" data-role="fetch-input" data-item-id="${p.itemId}">
+      <button class="fetch-btn" data-action="fetch" data-item-id="${p.itemId}">İndirdim</button>
+      <button class="pending-del" data-action="cancel-need" data-item-id="${p.itemId}" title="İptal">✕</button>
+    </div>`;
+      }).join('');
+      panel.innerHTML = `
+    <h2>🧺 Depodan Alınacaklar <span class="clearall" id="fetch-all">Tümünü indirdim</span></h2>
+    ${rows}
+  `;
     }
 
     function uid() {
@@ -776,6 +902,7 @@
 
       renderCategoryFilters();
       renderSummary();
+      renderPending();
       renderHistory();
 
       const filtered = items
@@ -818,8 +945,8 @@
         <div class="item-qty">${it.qty} <small>depoda ${it.min != null ? '· min ' + it.min : ''}</small></div>
       </div>
       <div class="item-actions">
-        <input type="number" min="1" placeholder="adet" data-role="take-input" data-id="${it.id}">
-        <button class="take-btn" data-action="take" data-id="${it.id}">Aldım, düş</button>
+        <input type="number" min="1" placeholder="adet" data-role="need-input" data-id="${it.id}">
+        <button class="take-btn" data-action="need" data-id="${it.id}">🧺 Eksik, listeye yaz</button>
       </div>
     </div>`;
       }).join('');
@@ -948,6 +1075,54 @@
       reader.readAsText(file);
     });
 
+    document.getElementById('pending-panel').addEventListener('click', async (e) => {
+      const fetchAll = e.target.closest('#fetch-all');
+      if (fetchAll) {
+        if (!confirm(`Listedeki ${pending.length} üründen depoya çıkıp hepsini indirdiğini onaylıyor musun?`)) return;
+        pending.forEach(p => {
+          const it = items.find(i => i.id === p.itemId);
+          if (!it) return;
+          it.qty = Math.max(0, it.qty - p.amount);
+          addHistory(it.name, -p.amount, 'take');
+        });
+        pending = [];
+        render();
+        await saveItems();
+        toast('Hepsi depodan düşüldü');
+        return;
+      }
+
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const itemId = btn.dataset.itemId;
+      const action = btn.dataset.action;
+      const p = pending.find(x => x.itemId === itemId);
+      const it = items.find(i => i.id === itemId);
+      if (!p || !it) return;
+
+      if (action === 'cancel-need') {
+        pending = pending.filter(x => x.itemId !== itemId);
+        render();
+        await saveItems();
+        toast('Listeden kaldırıldı');
+      }
+
+      if (action === 'fetch') {
+        const input = document.querySelector(`input[data-role="fetch-input"][data-item-id="${itemId}"]`);
+        const amount = parseInt(input.value, 10);
+        if (isNaN(amount) || amount <= 0) { toast('Geçerli bir adet gir'); return; }
+        if (amount > it.qty) {
+          if (!confirm(`Depoda sadece ${it.qty} tane var. Yine de ${amount} düşülsün mü?`)) return;
+        }
+        it.qty = Math.max(0, it.qty - amount);
+        addHistory(it.name, -amount, 'take');
+        pending = pending.filter(x => x.itemId !== itemId);
+        render();
+        await saveItems();
+        toast(`${it.name}: ${amount} depodan düşüldü, kalan ${it.qty}`);
+      }
+    });
+
     document.getElementById('list').addEventListener('click', async (e) => {
       const btn = e.target.closest('button');
       if (!btn) return;
@@ -959,24 +1134,22 @@
       if (action === 'delete') {
         if (!confirm(item.name + ' silinsin mi?')) return;
         items = items.filter(i => i.id !== id);
+        pending = pending.filter(p => p.itemId !== id);
         addHistory(item.name, 0, 'delete');
         render();
         await saveItems();
         toast('Silindi');
       }
 
-      if (action === 'take') {
-        const input = document.querySelector(`input[data-role="take-input"][data-id="${id}"]`);
+      if (action === 'need') {
+        const input = document.querySelector(`input[data-role="need-input"][data-id="${id}"]`);
         const amount = parseInt(input.value, 10);
-        if (isNaN(amount) || amount <= 0) { toast('Kaç adet aldığını gir'); input.focus(); return; }
-        if (amount > item.qty) {
-          if (!confirm(`Depoda sadece ${item.qty} tane var. Yine de ${amount} düşülsün mü?`)) return;
-        }
-        item.qty = Math.max(0, item.qty - amount);
-        addHistory(item.name, -amount, 'take');
+        if (isNaN(amount) || amount <= 0) { toast('Kaç adet eksik gir'); input.focus(); return; }
+        addToPending(item.id, amount);
+        input.value = '';
         render();
         await saveItems();
-        toast(`${item.name}: ${amount} düşüldü, kalan ${item.qty}`);
+        toast(`${item.name}: ${amount} tane listeye yazıldı`);
       }
     });
 
@@ -990,5 +1163,5 @@
     loadItems();
   </script>
 </body>
- 
+
 </html>
